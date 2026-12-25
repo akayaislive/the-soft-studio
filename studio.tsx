@@ -63,6 +63,7 @@ const policies = {
   care: "Store your piece somewhere dry and avoid pulling the yarn. Ask for fibre-specific cleaning advice before washing. Keep small removable parts away from young children.",
 };
 const labels = {
+  checkout: "Checkout",
   privacy: "Privacy Policy",
   shipping: "Shipping Information",
   "custom-orders": "Custom Order Policy",
@@ -129,7 +130,36 @@ function Title({ title, note }) {
     </div>
   );
 }
+function tomorrowLocal(now = new Date()) {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12);
+  return [next.getFullYear(), String(next.getMonth()+1).padStart(2,"0"), String(next.getDate()).padStart(2,"0")].join("-");
+}
+function FutureDate({name, value, onChange}) {
+  const [min, setMin] = state(() => tomorrowLocal());
+  const [warning, warn] = state(false);
+  useEffect(() => {
+    const refresh = () => setMin(tomorrowLocal());
+    const timer = setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    return () => { clearInterval(timer); window.removeEventListener("focus",refresh); };
+  }, []);
+  useEffect(() => {
+    if (value && value < min) { onChange(""); warn(true); }
+  }, [min, value]);
+  return <label>{name}
+    <input type="date" name={name} min={min} value={value || ""}
+      onFocus={() => setMin(tomorrowLocal())}
+      onChange={e=>{
+        const day = e.currentTarget.value;
+        const invalid = !!day && (e.currentTarget.validity.rangeUnderflow || day < tomorrowLocal());
+        warn(invalid);
+        onChange(invalid ? "" : day);
+      }} />
+    <small role="status">{warning ? "Please choose a future date." : "Tomorrow or later"}</small>
+  </label>;
+}
 function Field({ name, value, onChange, choices, ...rest }) {
+  if (rest.type === "date") return <FutureDate name={name} value={value} onChange={onChange}/>;
   let C = choices ? "select" : rest.rows ? "textarea" : "input";
   return (
     <label>
@@ -224,7 +254,7 @@ export default function Studio({ route }) {
     save([...bag, { id: x.id, design, qty: +qty }]);
     say("Saved in your enquiry basket");
   }
-  const enquiry = (text = "") => "?page=contact#" + encodeURIComponent(text);
+  const enquiry = (text = "") => "?page=checkout#" + encodeURIComponent(text);
   function Cards({ list = products, gallery = false }) {
     return list.length ? (
       <div className={"cards " + (gallery ? "photos" : "")}>
@@ -424,7 +454,7 @@ export default function Studio({ route }) {
           {[
             "Share your idea",
             "Choose colours and details",
-            "Confirm with a 50% advance",
+            "Confirm your design and price",
             "Made by hand",
             "Packed with care",
             "A little happiness arrives",
@@ -442,14 +472,11 @@ export default function Studio({ route }) {
     return (
       <section className="narrow">
         <Title title="A Few Little Questions" />
-        <details>
-          <summary>How much do I pay in advance? Is it refundable?</summary>
-          <OrderNotice />
-        </details>
+
         {cfg.faq.map(([q, a]) => (
           <details key={q}>
             <summary>{q}</summary>
-            <p>{a} {q === "Can I change or cancel an order?" && cancellation} {q === "How can I pay?" && advance}</p>
+            <p>{a}</p>
           </details>
         ))}
       </section>
@@ -475,8 +502,8 @@ export default function Studio({ route }) {
       <Process />
     ) : route === "faq" ? (
       <FAQ />
-    ) : route === "contact" ? (
-      <Contact cfg={cfg} />
+    ) : route === "contact" || route === "checkout" ? (
+      <Contact cfg={cfg} checkout={route === "checkout"} />
     ) : route === "customize" ? (
       <Designer {...common} />
     ) : route === "gifts" ? (
@@ -523,7 +550,6 @@ export default function Studio({ route }) {
           <h3>Reference photos</h3>
           <p>Only share images you have permission to use.</p>
         </>}
-        {route === "custom-orders" && <OrderNotice />}
         <Btn href="?page=contact">Contact the artist</Btn>
       </section>
     ) : (
@@ -777,7 +803,6 @@ function Product({ products, p, heart, add, show, enquiry, Cards, say, cfg }) {
             )}
             <Qty qty={qty} count={count} />
           </div>
-          <OrderNotice />
           <div className="row actions">
             <Btn
               href={enquiry(p.name + " × " + qty + " " + info + "\n" + link(p))}
@@ -820,14 +845,16 @@ function Product({ products, p, heart, add, show, enquiry, Cards, say, cfg }) {
     </section>
   );
 }
-function Qty({ qty, count }) {
+function Qty({ qty, count, inCart = false }) {
   return (
     <div>
       <small>Quantity</small>
       <div className="row qty">
         <button
           aria-label="Decrease"
-          onClick={() => count(Math.max(1, qty - 1))}
+          disabled={!inCart && qty <= 1}
+          title={inCart && qty === 1 ? "Remove item" : "Decrease quantity"}
+          onClick={() => count(qty - 1)}
         >
           <Minus />
         </button>
@@ -859,7 +886,6 @@ function Basket({ products, bag, save, enquiry, say }) {
         title="Enquiry Basket"
         note="Compare your ideas here before requesting a quote."
       />
-      {bag.length > 0 && <OrderNotice />}
       {bag.map((b, i) => {
         let p = products.find((p) => p.id === b.id);
         return (
@@ -870,9 +896,9 @@ function Basket({ products, bag, save, enquiry, say }) {
               <pre>{b.design}</pre>
             </div>
             <Qty
-              qty={b.qty}
+              inCart qty={b.qty}
               count={(qty) =>
-                save(bag.map((a, j) => (i === j ? { ...a, qty } : a)))
+                qty <= 0 ? save(bag.filter((_, j) => j !== i)) : save(bag.map((a, j) => (i === j ? { ...a, qty } : a)))
               }
             />
             <button
@@ -886,7 +912,7 @@ function Basket({ products, bag, save, enquiry, say }) {
       })}
       {bag.length ? (
         <div className="row">
-          <Btn href={enquiry(text)}>Request a quote</Btn>
+          <Btn href={enquiry(text)}>Proceed to checkout</Btn>
           <button
             className="text"
             onClick={() =>
@@ -994,7 +1020,7 @@ function Finder({ products, Cards, enquiry }) {
           No matching confirmed prices or styles yet. Ask for a custom quote.
         </p>
       )}
-      <Btn href={enquiry(Object.values(f).join(" · "))}>Discuss my gift</Btn>
+      <Btn href={"?page=contact#" + encodeURIComponent(Object.values(f).join(" · "))}>Discuss my gift</Btn>
     </section>
   );
 }
@@ -1078,7 +1104,6 @@ function Designer({ products, add, enquiry, cfg, say }) {
           <small>
             Step {step + 1} of 8 · {p.name}
           </small>
-          <OrderNotice />
           <Direct cfg={cfg} p={p} say={say} brief={"Quantity: "+d.Quantity+"\n"+summary}/><progress value={step + 1} max="8" />
           <h3>{steps[step]}</h3>
           {
@@ -1173,7 +1198,7 @@ function Designer({ products, add, enquiry, cfg, say }) {
                       link(p),
                   )}
                 >
-                  Request my quote
+                  Review at checkout
                 </Btn>
               </>,
             ][step]
@@ -1223,7 +1248,7 @@ function Designer({ products, add, enquiry, cfg, say }) {
     </section>
   );
 }
-function Contact({ cfg }) {
+function Contact({ cfg, checkout = false }) {
   const [f, set] = state({}),
     [status, tell] = state(""),
     [photo, select] = state(""),
@@ -1257,8 +1282,8 @@ function Contact({ cfg }) {
   return (
     <section className="narrow">
       <Title
-        title="Let’s Make Something Lovely"
-        note="Tell me about your idea, or simply say hello."
+        title={checkout ? "Checkout" : "Let’s Make Something Lovely"}
+        note={checkout ? "Review your request before sending it. No payment is taken here." : "Tell me about your idea, or simply say hello."}
       />
       <div className="center">
         <a className="text" href={insta}>
@@ -1317,7 +1342,7 @@ function Contact({ cfg }) {
           Attach the image manually in your chat or email. It won’t be uploaded
           with this form.
         </small>
-        <OrderNotice />
+        {checkout && <OrderNotice />}
         <p>Review your draft in WhatsApp or your email app, then tap Send. This portfolio does not store or send messages.</p>
         <div className="row">
           {cfg.phone && (
